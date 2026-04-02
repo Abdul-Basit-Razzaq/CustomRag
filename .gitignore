@@ -163,7 +163,8 @@ __marimo__/
 
 # Project-specific generated data
 vector_store/
-data/pdfs/*.pdf
+data/
+uploads/
 
 # OS specific
 .DS_Store

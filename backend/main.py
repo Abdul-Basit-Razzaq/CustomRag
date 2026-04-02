@@ -4,6 +4,8 @@ from pydantic import BaseModel
 import os
 import sys
 from pathlib import Path
+import json
+from datetime import datetime
 
 # Add parent directory to path to import src modules
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -12,7 +14,7 @@ from src.pdf_loader import PDFLoader
 from src.json_loader import JSONLoader
 from src.vector_store import VectorStore
 from src.rag_chain import RAGChain
-from src.config import PDF_DIR, JSON_DIR
+from src.config import PDF_DIR, JSON_DIR, UPLOADS_DIR
 
 app = FastAPI(
     title="Lawio Bot API",
@@ -86,19 +88,20 @@ async def upload_pdf(file: UploadFile = File(...)):
         if not file.filename.endswith('.pdf'):
             raise HTTPException(status_code=400, detail="Only PDF files are allowed")
         
-        # Save uploaded file
-        file_path = PDF_DIR / file.filename
+        # Save uploaded file to uploads directory (original storage)
+        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        saved_path = UPLOADS_DIR / file.filename
         content = await file.read()
-        
-        with open(file_path, 'wb') as f:
+
+        with open(saved_path, 'wb') as f:
             f.write(content)
-        
+
         print(f"Processing {file.filename}...")
-        
-        # Load PDF and create embeddings
-        documents = PDFLoader.load_pdf(str(file_path))
+
+        # Load PDF and create embeddings directly from uploads/ path
+        documents = PDFLoader.load_pdf(str(saved_path))
         print(f"Extracted {len(documents)} pages from {file.filename}")
-        
+
         # Add to vector store
         if vector_store.vector_store is None:
             # Create new vector store
@@ -106,12 +109,38 @@ async def upload_pdf(file: UploadFile = File(...)):
         else:
             # Add to existing vector store
             vector_store.add_documents(documents)
-        
+        # Write metadata for reprocessing / audit
+        try:
+            metadata_file = UPLOADS_DIR / "uploads_metadata.json"
+            entry = {
+                "filename": file.filename,
+                "saved_path": str(saved_path),
+                "uploaded_at": datetime.utcnow().isoformat() + "Z",
+                "pages_indexed": len(documents)
+            }
+
+            if metadata_file.exists():
+                try:
+                    with open(metadata_file, 'r', encoding='utf-8') as mf:
+                        meta = json.load(mf)
+                except Exception:
+                    meta = []
+            else:
+                meta = []
+
+            meta.append(entry)
+
+            with open(metadata_file, 'w', encoding='utf-8') as mf:
+                json.dump(meta, mf, indent=2)
+        except Exception as me:
+            print(f"Warning: failed to write upload metadata: {me}")
+
         return {
             "status": "success",
             "filename": file.filename,
             "pages_indexed": len(documents),
-            "message": f"Successfully uploaded and indexed {len(documents)} pages"
+            "message": f"Successfully uploaded and indexed {len(documents)} pages",
+            "saved_path": str(saved_path)
         }
     
     except Exception as e:
@@ -223,7 +252,23 @@ async def clear_documents():
         
         # Delete PDF files
         for pdf_file in PDF_DIR.glob("*.pdf"):
-            pdf_file.unlink()
+            try:
+                pdf_file.unlink()
+            except Exception:
+                pass
+
+        # Delete uploads (originals) and metadata
+        for uploaded in UPLOADS_DIR.glob("*.pdf"):
+            try:
+                uploaded.unlink()
+            except Exception:
+                pass
+        metadata_file = UPLOADS_DIR / "uploads_metadata.json"
+        if metadata_file.exists():
+            try:
+                metadata_file.unlink()
+            except Exception:
+                pass
 
         # Delete JSON files
         for json_file in JSON_DIR.glob("*.json"):

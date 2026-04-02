@@ -109,6 +109,15 @@ async def upload_pdf(file: UploadFile = File(...)):
         else:
             # Add to existing vector store
             vector_store.add_documents(documents)
+
+        import os
+        # Delete original file to conserve storage, as the relevant data is now inside FAISS
+        try:
+            if saved_path.exists():
+                os.remove(saved_path)
+                print(f"Deleted original PDF payload to conserve disk space.")
+        except Exception as e:
+            print(f"Warning: could not delete temporary PDF: {e}")
         # Write metadata for reprocessing / audit
         try:
             metadata_file = UPLOADS_DIR / "uploads_metadata.json"
